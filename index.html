@@ -1,1 +1,888 @@
+<!DOCTYPE html>
+<!--
+================================================================================
+  App:          Navigate Data Import App - Check-ins for CUNY
+  Version:      1.0
+  Released:     December 8, 2026
+  Developed by: Josh Goldblatt using Claude
+================================================================================
+  CHANGELOG (most recent first)
+--------------------------------------------------------------------------------
+  v1.0  2026-12-08
+    - Initial release. Campus-neutral version of the LaGuardia Navigate Data
+      Import App - Check-ins, built from its v1.4 (LaGuardia Standard
+      Design, Mono) for colleagues at other CUNY campuses.
+    - Differences from the LaGuardia version:
+      * Navigate Institution ID box added to Step 1. It starts blank and
+        Process shows an error until a numeric ID is entered. The value is
+        written into the export's first line ("Institution ID=<value>").
+        The LaGuardia version hard-codes 13263.
+      * The "Office / service category" box is now "Location (column C)".
+        It starts blank and is required. Column C of a Navigate visit
+        import is the Location name, so it must match a location in the
+        campus's Navigate exactly.
+      * Service validation removed: no Career Services master list, no
+        validation checkbox, no "Review service corrections" step, and no
+        Invalid services card, table or Status column. Student Service
+        values are exported as uploaded (trimmed and ASCII-sanitized), so
+        they must already match the service names in Navigate.
+      * "LaGuardia" removed from the title and footer.
+    - Features carried over:
+      * Accepts .xlsx, .xls and .csv with flexible header matching. CSV
+        uploads are decoded before parsing (UTF-8, UTF-16 with a BOM,
+        otherwise Windows-1252).
+      * Step 1 lists the columns the file needs.
+      * Duplicate detection: same Student ID + Student Service (case and
+        whitespace normalized) + Check In Date keeps the first occurrence
+        and flags the rest. Flagged duplicates stay in the export until
+        removed in the dashboard.
+      * Dashboard with totals, per-service breakdown (records and unique
+        students) and a duplicate review table with remove / restore.
+      * Export: "GradesFirst Import Version=7,Institution ID=<value>", then
+        visit,add,<Location>,<Student ID>,<Student Service>,group_id,
+        <M/D/YYYY HH:MM check in>,<M/D/YYYY HH:MM check out> per row, in
+        24-hour time. CRLF line endings, no BOM, plain ASCII.
+        Filename: Navigate_Checkin_Import_<Location>_<YYYY-MM-DD>.csv
+================================================================================
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Navigate Data Import App - Check-ins for CUNY v1.0</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  /* ==========================================================================
+     DESIGN TOKENS: Standard Design, Mono.
+     Light values live in the bare :root. The two dark blocks redefine them.
+     ======================================================================== */
+  :root{
+    --page:#ebebe9;
+    --paper:#ffffff;
+    --wash:#f4f4f3;
+    --ink:#141414;
+    --muted:#5c5c5a;
+    --faint:#8a8a87;
+    --line:#d6d6d3;
+    --line-strong:#8a8a87;
+    --key:#0b5c7a;
+    --key-soft:#e3eef2;
+    --ok:#2f6b45;      --ok-soft:#e3efe7;
+    --warn:#7a5a0c;    --warn-soft:#f1ede1;
+    --danger:#9a2f22;  --danger-soft:#f4e3e0;
+    --font-body:"IBM Plex Sans","Segoe UI",Helvetica,Arial,sans-serif;
+    --font-mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      color-scheme:dark;
+      --page:#0e0e0e; --paper:#151515; --wash:#1f1f1f; --ink:#ededeb; --muted:#a3a3a0; --faint:#7c7c79;
+      --line:#363634; --line-strong:#6e6e6b; --key:#7cc4de; --key-soft:#16303a;
+      --ok:#8fcaa3; --ok-soft:#17281d; --warn:#e2cf8f; --warn-soft:#2b2718;
+      --danger:#eba195; --danger-soft:#331b17;
+    }
+  }
+  :root[data-theme="dark"]{
+    color-scheme:dark;
+    --page:#0e0e0e; --paper:#151515; --wash:#1f1f1f; --ink:#ededeb; --muted:#a3a3a0; --faint:#7c7c79;
+    --line:#363634; --line-strong:#6e6e6b; --key:#7cc4de; --key-soft:#16303a;
+    --ok:#8fcaa3; --ok-soft:#17281d; --warn:#e2cf8f; --warn-soft:#2b2718;
+    --danger:#eba195; --danger-soft:#331b17;
+  }
 
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  html { -webkit-text-size-adjust: 100%; background: var(--page); }
+  body { font-family: var(--font-body); background: var(--page); color: var(--ink); font-size: 15px; line-height: 1.5; }
+  @media print { html, body { background: #fff; } }
+  :focus-visible { outline: 2px solid var(--key); outline-offset: 2px; }
+
+  .frame { max-width: 1120px; margin: 0 auto; padding: 32px 20px 64px; }
+
+  /* ---------- Header ---------- */
+  header.app-head { margin-bottom: 28px; }
+  .brand-row { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; border-bottom: 2px solid var(--ink); padding-bottom: 20px; }
+  h1 { font-size: 30px; font-weight: 600; line-height: 1.15; margin: 0; text-wrap: balance; display: flex; align-items: center; gap: 10px; }
+  h1 .title-icon { flex: 0 0 auto; width: 28px; height: 28px; color: var(--ink); }
+  .subtitle { color: var(--muted); margin: 8px 0 0; max-width: 64ch; }
+  .meta-box { font-size: 12.5px; color: var(--muted); line-height: 1.7; display: grid; grid-template-columns: auto auto; gap: 0 10px; align-content: end; }
+  .meta-box b { color: var(--ink); font-weight: 600; text-align: right; }
+  .meta-box span { white-space: nowrap; }
+
+  /* ---------- Step panel ---------- */
+  .step { background: var(--paper); border: 1px solid var(--line-strong); padding: 20px; margin-bottom: 20px; }
+  .step-num { display: inline-block; font-family: var(--font-mono); font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .step h2 { font-size: 19px; font-weight: 600; margin: 0 0 4px 0; text-wrap: balance; }
+  .step .lede { color: var(--muted); font-size: 13.5px; margin: 0 0 18px 0; max-width: 78ch; }
+
+  /* ---------- Form controls ---------- */
+  label.field { display: block; margin-bottom: 16px; }
+  label.field > .lbl { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+  input[type="text"], input[type="file"] {
+    width: 100%; max-width: 460px; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 0;
+    font-family: var(--font-body); font-size: 14px; background: var(--paper); color: var(--ink);
+  }
+  label.field > .hint { display: block; color: var(--faint); font-size: 12px; margin-top: 4px; }
+  input[type="checkbox"] { accent-color: var(--ink); }
+
+  /* ---------- Required columns list ---------- */
+  .req-cols { border: 1px solid var(--line); background: var(--wash); padding: 12px 14px; margin: 0 0 18px 0; max-width: 780px; }
+  .req-cols h3 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 0 0 6px 0; }
+  .req-cols .col { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 4px 12px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .req-cols .col:last-of-type { border-bottom: 0; }
+  .req-cols .col .f { font-family: var(--font-mono); font-size: 12px; }
+  .req-cols .col span:last-child { color: var(--muted); }
+  .req-cols .note { font-size: 12px; color: var(--faint); margin: 6px 0 0 0; }
+  @media (max-width: 480px) { .req-cols .col { grid-template-columns: minmax(0, 1fr); } }
+
+  /* ---------- Buttons ---------- */
+  .btn { display: inline-flex; align-items: center; padding: 8px 16px; border: 1px solid var(--ink); background: var(--ink); color: var(--paper);
+    font-family: var(--font-body); font-size: 13px; font-weight: 600; line-height: 1.2; cursor: pointer; border-radius: 0; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.secondary { background: none; color: var(--ink); }
+  .btn.secondary:hover:not(:disabled) { background: var(--wash); }
+  .btn.danger { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+  .btn.small { padding: 6px 12px; font-size: 12px; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+
+  /* ---------- Stat cards ---------- */
+  .stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 22px; }
+  .stat { background: var(--paper); border: 1px solid var(--line-strong); padding: 14px 16px; display: flex; flex-direction: column-reverse; gap: 4px; }
+  .stat .lbl { font-size: 12.5px; color: var(--muted); }
+  .stat .val { font-size: 30px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+
+  /* ---------- Tables ---------- */
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 7px 10px; border-bottom: 1px solid var(--line-strong); background: var(--wash); white-space: nowrap; }
+  td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.mono { font-family: var(--font-mono); font-size: 12.5px; }
+  .table-wrap { border: 1px solid var(--line-strong); overflow-x: auto; background: var(--paper); }
+
+  /* ---------- Collapsible sections ---------- */
+  details.section { border: 1px solid var(--line-strong); background: var(--paper); margin-bottom: 14px; }
+  details.section > summary { padding: 10px 14px; cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; user-select: none; background: var(--wash); }
+  details.section[open] > summary { border-bottom: 1px solid var(--line); }
+  details.section > summary::-webkit-details-marker { display: none; }
+  details.section > summary .ttl { font-size: 15px; font-weight: 600; }
+  details.section > summary .badge { font-size: 12px; font-weight: 600; padding: 2px 8px; background: var(--paper); border: 1px solid var(--line); color: var(--muted); margin-left: 10px; }
+  details.section > summary .badge.warn { background: var(--warn-soft); border-color: transparent; color: var(--warn); }
+  details.section > summary .badge.bad { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
+  details.section > summary .chev::before { content: ">"; font-family: var(--font-mono); font-size: 12px; color: var(--muted); display: inline-block; }
+  details.section[open] > summary .chev::before { transform: rotate(90deg); }
+  details.section .body { padding: 0; }
+  details.section .body-pad { padding: 12px 14px; }
+  details.section .body-pad.with-actions { border-top: 1px solid var(--line); display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  details.section .body > .body-pad.with-actions:first-child { border-top: 0; border-bottom: 1px solid var(--line); }
+  details.section .body-pad.with-actions .count-info { font-size: 13px; color: var(--muted); margin-left: auto; }
+
+  /* ---------- Banners (status color on the edge, always with text) ---------- */
+  .banner { padding: 10px 14px; margin-bottom: 16px; font-size: 13.5px; border: 1px solid var(--line); border-left: 3px solid var(--ink); background: var(--paper); color: var(--muted); }
+  .banner strong { color: var(--ink); }
+  .banner.ok { border-left-color: var(--ok); }
+  .banner.warn { border-left-color: var(--warn); }
+  .banner.bad { border-left-color: var(--danger); color: var(--danger); }
+  .banner.info { border-left-color: var(--key); }
+
+  .hidden { display: none !important; }
+
+  .row-removed td { text-decoration: line-through; color: var(--faint); }
+  .pill { display: inline-block; padding: 2px 8px; font-size: 12px; font-weight: 600; background: var(--wash); border: 1px solid var(--line); color: var(--muted); }
+  .pill.warn { background: var(--warn-soft); border-color: transparent; color: var(--warn); }
+  .pill.bad { background: var(--danger-soft); border-color: transparent; color: var(--danger); }
+  .pill.ok { background: var(--ok-soft); border-color: transparent; color: var(--ok); }
+
+  footer.app-foot { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--faint); text-align: center; }
+
+  @media (max-width: 720px) { .stat-grid { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<div class="frame">
+
+  <header class="app-head">
+    <div class="brand-row">
+      <div>
+        <h1><span>Navigate Data Import App - Check-ins</span><svg class="title-icon" viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h5v16h-5"/><path d="M4 12h11"/><path d="M11 8l4 4-4 4"/></svg></h1>
+        <p class="subtitle">Converts a check-in file into a Navigate (EAB) upload-ready CSV, after checking for duplicates.</p>
+      </div>
+      <div class="meta-box">
+        <b>Version:</b><span>1.0</span>
+        <b>Released:</b><span>December 8, 2026</span>
+        <b>Developed by:</b><span>Josh Goldblatt using Claude</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================== STEP 1: UPLOAD ===================== -->
+  <section class="step" id="step-upload">
+    <div class="step-num">Step 01 — Upload</div>
+    <h2>Choose a check-in file and configure the import</h2>
+    <p class="lede">Accepts .xlsx, .xls, and .csv files. Column headers can vary in case and spacing.</p>
+
+    <div class="req-cols">
+      <h3>Columns the file needs</h3>
+      <div class="col"><span class="f">Student ID</span><span>Required. Rows without a Student ID are skipped.</span></div>
+      <div class="col"><span class="f">Student Services</span><span>Required. Must match the service names in Navigate exactly.</span></div>
+      <div class="col"><span class="f">Check In Date</span><span>Required. Also used to find duplicates.</span></div>
+      <div class="col"><span class="f">Check In Time</span><span>Required.</span></div>
+      <div class="col"><span class="f">Check Out Date</span><span>Required.</span></div>
+      <div class="col"><span class="f">Check Out Time</span><span>Required.</span></div>
+      <div class="col"><span class="f">Student Name</span><span>Optional. Shown in the review tables only; not exported.</span></div>
+      <p class="note">Header names can vary in case, spacing and punctuation. Extra columns are ignored. Times can be 12-hour or 24-hour; the export uses 24-hour time.</p>
+    </div>
+
+    <label class="field">
+      <span class="lbl">File</span>
+      <input type="file" id="fileInput" accept=".xlsx,.xls,.csv">
+    </label>
+
+    <label class="field">
+      <span class="lbl">Navigate Institution ID</span>
+      <input type="text" id="institutionId" value="" inputmode="numeric" placeholder="Enter your campus ID">
+      <span class="hint">Required. Enter your campus's Navigate institution ID; it goes in the first line of the export.</span>
+    </label>
+
+    <label class="field">
+      <span class="lbl">Location (column C)</span>
+      <input type="text" id="officeInput" value="" placeholder="Enter the Navigate location name">
+      <span class="hint">Required. Must match the location name in Navigate exactly. Applied to every row.</span>
+    </label>
+
+    <div class="actions">
+      <button class="btn" id="processBtn" disabled>Process file</button>
+    </div>
+
+    <div id="uploadError" class="banner bad hidden" style="margin-top:16px;"></div>
+  </section>
+
+  <!-- ===================== STEP 2: DASHBOARD ===================== -->
+  <section class="step hidden" id="step-dashboard">
+    <div class="step-num">Step 02 — Dashboard</div>
+    <h2>Review &amp; clean</h2>
+    <p class="lede">Records you remove here will be excluded from the export. Removed rows can't be undone — re-upload the file to start over.</p>
+
+    <div class="stat-grid">
+      <div class="stat ok">
+        <div class="lbl">Final records</div>
+        <div class="val" id="statFinal">0</div>
+      </div>
+      <div class="stat">
+        <div class="lbl">Total in upload</div>
+        <div class="val" id="statTotal">0</div>
+      </div>
+      <div class="stat dup">
+        <div class="lbl">Duplicates</div>
+        <div class="val" id="statDup">0</div>
+      </div>
+    </div>
+
+    <details class="section" open>
+      <summary>
+        <span><span class="ttl">Per-service breakdown</span></span>
+        <span class="chev"></span>
+      </summary>
+      <div class="body">
+        <div class="table-wrap" style="border:none;">
+          <table id="breakdownTable">
+            <thead>
+              <tr>
+                <th>Student Service</th>
+                <th class="num">Records</th>
+                <th class="num">Unique students</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+
+    <details class="section" id="dupSection">
+      <summary>
+        <span>
+          <span class="ttl">Duplicate records</span>
+          <span class="badge warn" id="dupBadge">0</span>
+        </span>
+        <span class="chev"></span>
+      </summary>
+      <div class="body">
+        <div class="body-pad with-actions">
+          <button class="btn danger small" id="removeAllDupBtn">Remove all duplicates from export</button>
+          <span class="count-info" id="dupRemovedInfo"></span>
+        </div>
+        <div class="table-wrap" style="border:none;">
+          <table id="dupTable">
+            <thead>
+              <tr>
+                <th style="width:40px;"><input type="checkbox" id="dupSelectAll"></th>
+                <th>Student Name</th>
+                <th>Student ID</th>
+                <th>Student Service</th>
+                <th>Check in</th>
+                <th>Check out</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="body-pad with-actions">
+          <button class="btn small" id="removeSelectedDupBtn">Remove selected from export</button>
+          <button class="btn secondary small" id="restoreDupBtn">Restore (re-include in export)</button>
+        </div>
+      </div>
+    </details>
+
+    <div class="actions" style="margin-top:24px;">
+      <button class="btn" id="exportBtn">Export CSV</button>
+      <button class="btn secondary" id="resetBtn">Start over</button>
+    </div>
+
+    <div id="exportInfo" class="banner ok hidden" style="margin-top:16px;"></div>
+  </section>
+
+  <footer class="app-foot">
+    Navigate Data Import App - Check-ins for CUNY · v1.0 · December 8, 2026
+  </footer>
+
+</div>
+
+<script>
+/* =====================================================================
+   GLOBAL STATE
+===================================================================== */
+const state = {
+  rawRows: [],          // {studentName, studentId, studentService, checkInDate, checkInTime, checkOutDate, checkOutTime}
+  processedRows: [],    // each row gets: __id, __isDup, __status ('valid'), __removed, __finalService
+  office: "",          // Navigate location name, column C of the export
+  institutionId: ""
+};
+
+/* =====================================================================
+   FILE UPLOAD WIRING
+===================================================================== */
+const fileInput = document.getElementById('fileInput');
+const officeInput = document.getElementById('officeInput');
+const institutionInput = document.getElementById('institutionId');
+const processBtn = document.getElementById('processBtn');
+const uploadError = document.getElementById('uploadError');
+
+fileInput.addEventListener('change', () => {
+  processBtn.disabled = !fileInput.files.length;
+  uploadError.classList.add('hidden');
+});
+
+processBtn.addEventListener('click', async () => {
+  uploadError.classList.add('hidden');
+  const file = fileInput.files[0];
+  if (!file) return;
+
+  state.institutionId = institutionInput.value.trim();
+  state.office = officeInput.value.trim();
+  if (!/^\d+$/.test(state.institutionId)) {
+    showUploadError("Enter your campus's Navigate Institution ID (numbers only).");
+    return;
+  }
+  if (!sanitizeForCSV(state.office).trim()) {
+    showUploadError("Enter the Navigate location name for column C.");
+    return;
+  }
+
+  try {
+    const rows = await parseFile(file);
+    if (!rows.length) {
+      showUploadError("No data rows found in the file.");
+      return;
+    }
+    state.rawRows = rows;
+    runProcessing();
+  } catch (err) {
+    console.error(err);
+    showUploadError("Could not parse the file: " + err.message);
+  }
+});
+
+function showUploadError(msg) {
+  uploadError.textContent = msg;
+  uploadError.classList.remove('hidden');
+}
+
+/* =====================================================================
+   FILE PARSING
+   - Uses SheetJS for .xlsx/.xls/.csv uniformly
+   - Flexible header matching: lowercased + whitespace stripped
+===================================================================== */
+/* CSV text decoding. SheetJS reads raw CSV bytes as Latin-1, which garbles
+   UTF-8 characters (curly quotes, dashes, accented letters) before
+   sanitizeForCSV() can see them. Decode the bytes here instead: UTF-8 when
+   the bytes are valid UTF-8 (with or without a BOM), UTF-16 when a UTF-16 BOM
+   is present, otherwise Windows-1252 (the usual encoding of Excel's plain
+   "CSV" on Windows). Excel workbooks (.xlsx / .xls) are not affected. */
+function decodeCsvBytes(bytes) {
+  if (bytes.length >= 2 && bytes[0] === 0xFF && bytes[1] === 0xFE) return new TextDecoder('utf-16le').decode(bytes);
+  if (bytes.length >= 2 && bytes[0] === 0xFE && bytes[1] === 0xFF) return new TextDecoder('utf-16be').decode(bytes);
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch (err) {
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
+}
+
+function parseFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const data = new Uint8Array(e.target.result);
+        const wb = /\.csv$/i.test(file.name)
+          ? XLSX.read(decodeCsvBytes(data), { type: 'string', cellDates: true })
+          : XLSX.read(data, { type: 'array', cellDates: true });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        // Get array of arrays so we can flexibly map headers
+        const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false, dateNF: 'm/d/yyyy' });
+        if (!aoa.length) return resolve([]);
+
+        const headerMap = mapHeaders(aoa[0]);
+        const rows = [];
+        for (let i = 1; i < aoa.length; i++) {
+          const r = aoa[i];
+          if (!r || r.every(v => v === '' || v == null)) continue;
+          const row = {
+            studentName: getCell(r, headerMap.studentName),
+            studentId: String(getCell(r, headerMap.studentId)).trim(),
+            studentService: String(getCell(r, headerMap.studentService)).trim(),
+            checkInDateRaw: getCell(r, headerMap.checkInDate),
+            checkInTimeRaw: getCell(r, headerMap.checkInTime),
+            checkOutDateRaw: getCell(r, headerMap.checkOutDate),
+            checkOutTimeRaw: getCell(r, headerMap.checkOutTime)
+          };
+          // Skip rows with no Student ID at all
+          if (!row.studentId) continue;
+          rows.push(row);
+        }
+        resolve(rows);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    reader.onerror = () => reject(new Error("File could not be read."));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+function getCell(row, idx) {
+  if (idx == null || idx < 0) return '';
+  const v = row[idx];
+  return v == null ? '' : v;
+}
+
+function mapHeaders(headerRow) {
+  // Normalize: lowercase, strip non-alnum
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const headers = headerRow.map(norm);
+  const findIdx = (...candidates) => {
+    for (const c of candidates) {
+      const idx = headers.indexOf(norm(c));
+      if (idx !== -1) return idx;
+    }
+    return -1;
+  };
+  return {
+    studentName:    findIdx('studentname', 'name'),
+    studentId:      findIdx('studentid', 'id', 'empl', 'emplid'),
+    studentService: findIdx('studentservices', 'studentservice', 'service', 'services'),
+    checkInDate:    findIdx('checkindate', 'checkin', 'indate'),
+    checkInTime:    findIdx('checkintime', 'intime'),
+    checkOutDate:   findIdx('checkoutdate', 'checkout', 'outdate'),
+    checkOutTime:   findIdx('checkouttime', 'outtime')
+  };
+}
+
+/* =====================================================================
+   DATE/TIME NORMALIZATION
+   We accept several input shapes:
+    - JS Date (cellDates:true)
+    - "M/D/YYYY" or "YYYY-MM-DD" string
+    - Times: "HH:MM", "H:MM", "HH:MM:SS", "h:mm AM/PM", or fractional day
+   We output:  M/D/YYYY HH:MM   (24-hour, no zero-padded month/day)
+===================================================================== */
+function normalizeDate(val) {
+  if (val == null || val === '') return null;
+  if (val instanceof Date && !isNaN(val)) {
+    return { y: val.getFullYear(), m: val.getMonth() + 1, d: val.getDate() };
+  }
+  const s = String(val).trim();
+  // M/D/YYYY or MM/DD/YYYY
+  let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  if (m) {
+    let y = parseInt(m[3], 10);
+    if (y < 100) y += 2000;
+    return { y, m: parseInt(m[1], 10), d: parseInt(m[2], 10) };
+  }
+  // YYYY-MM-DD
+  m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) {
+    return { y: parseInt(m[1], 10), m: parseInt(m[2], 10), d: parseInt(m[3], 10) };
+  }
+  // Try Date parser as last resort
+  const d = new Date(s);
+  if (!isNaN(d)) return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() };
+  return null;
+}
+
+function normalizeTime(val) {
+  if (val == null || val === '') return null;
+
+  // JS Date (SheetJS gives a Date for time cells with cellDates:true)
+  if (val instanceof Date && !isNaN(val)) {
+    return { h: val.getHours(), min: val.getMinutes() };
+  }
+  // Fractional day number from Excel
+  if (typeof val === 'number' && val >= 0 && val < 1) {
+    const totalMin = Math.round(val * 24 * 60);
+    return { h: Math.floor(totalMin / 60) % 24, min: totalMin % 60 };
+  }
+
+  const s = String(val).trim();
+
+  // "h:mm AM/PM" or "hh:mm:ss AM/PM"
+  let m = s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM|am|pm)$/);
+  if (m) {
+    let h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    const ap = m[4].toUpperCase();
+    if (ap === 'PM' && h !== 12) h += 12;
+    if (ap === 'AM' && h === 12) h = 0;
+    return { h, min };
+  }
+  // "HH:MM" or "HH:MM:SS"
+  m = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (m) {
+    return { h: parseInt(m[1], 10), min: parseInt(m[2], 10) };
+  }
+  return null;
+}
+
+function formatDateTime(dateObj, timeObj) {
+  if (!dateObj) return '';
+  const h = timeObj ? timeObj.h : 0;
+  const min = timeObj ? timeObj.min : 0;
+  const hh = String(h).padStart(2, '0');
+  const mm = String(min).padStart(2, '0');
+  return `${dateObj.m}/${dateObj.d}/${dateObj.y} ${hh}:${mm}`;
+}
+
+function dateKey(dateObj) {
+  if (!dateObj) return '';
+  return `${dateObj.y}-${String(dateObj.m).padStart(2,'0')}-${String(dateObj.d).padStart(2,'0')}`;
+}
+
+/* =====================================================================
+   PROCESSING — duplicates
+===================================================================== */
+function runProcessing() {
+  // 1) Build processed rows with normalized dates/times
+  const processed = state.rawRows.map((r, i) => {
+    const inDate = normalizeDate(r.checkInDateRaw);
+    const inTime = normalizeTime(r.checkInTimeRaw);
+    const outDate = normalizeDate(r.checkOutDateRaw);
+    const outTime = normalizeTime(r.checkOutTimeRaw);
+    return {
+      __id: i,
+      studentName: r.studentName,
+      studentId: r.studentId,
+      studentService: r.studentService,
+      inDate, inTime, outDate, outTime,
+      checkInStr: formatDateTime(inDate, inTime),
+      checkOutStr: formatDateTime(outDate, outTime),
+      __isDup: false,
+      __status: 'pending',
+      __removed: false,
+      __finalService: r.studentService
+    };
+  });
+
+  // 2) Mark duplicates: same Student ID + Student Service + Check In Date
+  //    First occurrence kept; subsequent occurrences flagged duplicate.
+  //    The service portion of the key is normalized (lowercased, whitespace
+  //    collapsed) so that "Tutoring" and "tutoring " are correctly identified
+  //    as the same service.
+  const seen = new Map();
+  for (const row of processed) {
+    const svcKey = normalizeServiceName(row.studentService);
+    const key = `${row.studentId}||${svcKey}||${dateKey(row.inDate)}`;
+    if (seen.has(key)) {
+      row.__isDup = true;
+    } else {
+      seen.set(key, row.__id);
+    }
+  }
+
+  // 3) No service validation in the CUNY version: every service is used as
+  //    uploaded (already trimmed when the file was read).
+  state.processedRows = processed;
+  for (const r of processed) {
+    r.__status = 'valid';
+    r.__finalService = r.studentService;
+  }
+  showDashboard();
+}
+
+function normalizeServiceName(s) {
+  return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/* =====================================================================
+   DASHBOARD
+===================================================================== */
+const stepDashboard = document.getElementById('step-dashboard');
+
+function showDashboard() {
+  document.getElementById('step-upload').classList.add('hidden');
+  stepDashboard.classList.remove('hidden');
+  renderDashboard();
+  stepDashboard.scrollIntoView({ behavior: 'smooth' });
+}
+
+function renderDashboard() {
+  const rows = state.processedRows;
+  const total = rows.length;
+  const dupRows = rows.filter(r => r.__isDup);
+  const finalRows = rows.filter(r => !r.__removed);
+
+  document.getElementById('statTotal').textContent = total;
+  document.getElementById('statDup').textContent = dupRows.length;
+  document.getElementById('statFinal').textContent = finalRows.length;
+
+  // Per-service breakdown — based on current "kept" rows (not removed)
+  renderBreakdown(rows);
+
+  // Duplicates table
+  renderRowTable('dupTable', dupRows, 'dup');
+  document.getElementById('dupBadge').textContent = dupRows.length;
+  document.getElementById('dupBadge').className = 'badge ' + (dupRows.length ? 'warn' : '');
+  updateRemovedInfo('dupRemovedInfo', dupRows);
+
+}
+
+function updateRemovedInfo(elId, rows) {
+  const removed = rows.filter(r => r.__removed).length;
+  const el = document.getElementById(elId);
+  el.textContent = removed
+    ? `${removed} of ${rows.length} marked for removal`
+    : '';
+}
+
+function renderBreakdown(rows) {
+  // Group by __finalService for valid rows, and studentService for invalid
+  const groups = {};
+  for (const r of rows) {
+    if (r.__removed) continue;
+    const key = r.__status === 'invalid' ? r.studentService : r.__finalService;
+    if (!groups[key]) {
+      groups[key] = { service: key, status: r.__status, records: 0, students: new Set() };
+    }
+    groups[key].records++;
+    groups[key].students.add(r.studentId);
+  }
+
+  const list = Object.values(groups).sort((a, b) => {
+    // invalid last, then alpha
+    if (a.status === 'invalid' && b.status !== 'invalid') return 1;
+    if (b.status === 'invalid' && a.status !== 'invalid') return -1;
+    return a.service.localeCompare(b.service);
+  });
+
+  const tbody = document.querySelector('#breakdownTable tbody');
+  tbody.innerHTML = '';
+  if (!list.length) {
+    tbody.innerHTML = `<tr><td colspan="3" style="text-align:center; color:var(--faint); padding:20px;">No records remain after removals.</td></tr>`;
+    return;
+  }
+  for (const g of list) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${escapeHtml(g.service)}</td>
+      <td class="num">${g.records}</td>
+      <td class="num">${g.students.size}</td>
+    `;
+    tbody.appendChild(tr);
+  }
+}
+
+function renderRowTable(tableId, rows, kind) {
+  const tbody = document.querySelector(`#${tableId} tbody`);
+  tbody.innerHTML = '';
+  if (!rows.length) {
+    const colspan = 6;
+    tbody.innerHTML = `<tr><td colspan="${colspan}" style="text-align:center; color:var(--faint); padding:20px;">None.</td></tr>`;
+    return;
+  }
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    if (r.__removed) tr.classList.add('row-removed');
+    const serviceDisplay = (kind === 'invalid')
+      ? r.studentService
+      : (r.__finalService !== r.studentService
+          ? `${escapeHtml(r.__finalService)} <span class="pill" title="originally: ${escapeAttr(r.studentService)}">corrected</span>`
+          : escapeHtml(r.studentService));
+    tr.innerHTML = `
+      <td><input type="checkbox" data-id="${r.__id}" data-kind="${kind}" ${r.__removed ? 'checked' : ''}></td>
+      <td>${escapeHtml(r.studentName)}</td>
+      <td class="mono">${escapeHtml(r.studentId)}</td>
+      <td>${kind === 'invalid' ? escapeHtml(r.studentService) : serviceDisplay}</td>
+      <td class="mono">${escapeHtml(r.checkInStr)}</td>
+      <td class="mono">${escapeHtml(r.checkOutStr)}</td>
+    `;
+    tbody.appendChild(tr);
+  }
+}
+
+/* ----- dashboard buttons ----- */
+function rowsForKind(kind) {
+  if (kind === 'dup') return state.processedRows.filter(r => r.__isDup);
+  return state.processedRows.filter(r => r.__status === 'invalid');
+}
+
+function applyRemoval(kind, ids, removed) {
+  const idSet = new Set(ids.map(String));
+  for (const r of rowsForKind(kind)) {
+    if (idSet.has(String(r.__id))) r.__removed = removed;
+  }
+  renderDashboard();
+}
+
+document.getElementById('removeAllDupBtn').addEventListener('click', () => {
+  for (const r of rowsForKind('dup')) r.__removed = true;
+  renderDashboard();
+});
+
+document.getElementById('removeSelectedDupBtn').addEventListener('click', () => {
+  const ids = Array.from(document.querySelectorAll('#dupTable tbody input[type=checkbox]:checked')).map(cb => cb.dataset.id);
+  applyRemoval('dup', ids, true);
+});
+document.getElementById('restoreDupBtn').addEventListener('click', () => {
+  const ids = Array.from(document.querySelectorAll('#dupTable tbody input[type=checkbox]:checked')).map(cb => cb.dataset.id);
+  applyRemoval('dup', ids, false);
+});
+
+document.getElementById('dupSelectAll').addEventListener('change', (e) => {
+  document.querySelectorAll('#dupTable tbody input[type=checkbox]').forEach(cb => cb.checked = e.target.checked);
+});
+
+document.getElementById('resetBtn').addEventListener('click', () => {
+  // Hard reset
+  state.rawRows = [];
+  state.processedRows = [];
+  fileInput.value = '';
+  processBtn.disabled = true;
+  document.getElementById('exportInfo').classList.add('hidden');
+  document.getElementById('step-upload').classList.remove('hidden');
+  stepDashboard.classList.add('hidden');
+  document.getElementById('step-upload').scrollIntoView({ behavior: 'smooth' });
+});
+
+/* =====================================================================
+   EXPORT
+===================================================================== */
+document.getElementById('exportBtn').addEventListener('click', exportCSV);
+
+function exportCSV() {
+  // Final rows = not removed AND status === 'valid'
+  // (invalid rows that aren't manually removed still get excluded — they'd
+  //  fail Navigate import anyway. We're being defensive here.)
+  const finalRows = state.processedRows.filter(r => !r.__removed && r.__status === 'valid');
+
+  if (!finalRows.length) {
+    const banner = document.getElementById('exportInfo');
+    banner.className = 'banner bad';
+    banner.classList.remove('hidden');
+    banner.textContent = "Nothing to export — no valid rows remain.";
+    return;
+  }
+
+  const office = sanitizeForCSV(state.office);
+
+  const lines = [];
+  lines.push("GradesFirst Import Version=7,Institution ID=" + state.institutionId);
+  for (const r of finalRows) {
+    const fields = [
+      "visit",
+      "add",
+      office,
+      sanitizeForCSV(String(r.studentId)),
+      sanitizeForCSV(r.__finalService),
+      "group_id",
+      sanitizeForCSV(r.checkInStr),
+      sanitizeForCSV(r.checkOutStr)
+    ];
+    lines.push(fields.map(csvField).join(","));
+  }
+
+  // CRLF endings, no BOM, plain ASCII
+  const csv = lines.join("\r\n") + "\r\n";
+
+  // Use text/csv with charset=us-ascii to be explicit
+  const blob = new Blob([csv], { type: 'text/csv;charset=us-ascii' });
+  const url = URL.createObjectURL(blob);
+  const today = new Date();
+  const ymd = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+  const officeForFile = state.office.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Import';
+  const filename = `Navigate_Checkin_Import_${officeForFile}_${ymd}.csv`;
+
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+  const banner = document.getElementById('exportInfo');
+  banner.className = 'banner ok';
+  banner.classList.remove('hidden');
+  banner.innerHTML = `Exported <strong>${filename}</strong> · ${finalRows.length} record${finalRows.length===1?'':'s'}.`;
+}
+
+// Replace smart quotes / non-breaking spaces / other Unicode oddities so the
+// output is plain ASCII and won't trip up Navigate's parser.
+function sanitizeForCSV(s) {
+  if (s == null) return '';
+  return String(s)
+    .replace(/[\u2018\u2019\u201A\u201B]/g, "'")    // smart single quotes
+    .replace(/[\u201C\u201D\u201E\u201F]/g, '"')    // smart double quotes
+    .replace(/[\u2013\u2014]/g, '-')                // en/em dash
+    .replace(/[\u00A0]/g, ' ')                      // non-breaking space
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')          // zero-width chars + BOM
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '') // control chars
+    .replace(/[^\x09\x0A\x0D\x20-\x7E]/g, '');                 // anything else non-ASCII
+}
+
+function csvField(s) {
+  // Quote only if it contains comma, quote, or newline.
+  if (/[",\r\n]/.test(s)) {
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+  return s;
+}
+
+/* =====================================================================
+   UTIL
+===================================================================== */
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+function escapeAttr(s) {
+  return escapeHtml(s);
+}
+</script>
+</body>
+</html>
