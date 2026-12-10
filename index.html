@@ -2,12 +2,36 @@
 <!--
 ================================================================================
   App:          Navigate Data Import App - Check-ins for CUNY
-  Version:      1.0
-  Released:     December 8, 2026
+  Version:      1.1
+  Released:     December 10, 2026
   Developed by: Josh Goldblatt using Claude
 ================================================================================
   CHANGELOG (most recent first)
 --------------------------------------------------------------------------------
+  v1.1  2026-12-10
+    - Step 1 "Columns the file needs" box now shows an example format next
+      to each date and time column: MM/DD/YYYY for Check In Date and Check
+      Out Date, HH:MM AM/PM for Check In Time and Check Out Time. The note
+      under the list names the other shapes the app already reads
+      (M/D/YYYY, YYYY-MM-DD, Excel date cells, 24-hour HH:MM). No change to
+      date or time parsing.
+    - Location is now an optional column in the upload (header "Location",
+      "Location Name" or "Check In Location"; case, spacing and punctuation
+      ignored). When the file has it, each row's own location is written to
+      column C of the export, so one file can hold several locations.
+      * The Location box is required only when no row in the file has a
+        location (no Location column, or the column is empty). Otherwise it
+        is optional and fills the rows whose Location cell is blank.
+      * Rows with no location from either source are not exported. They
+        are left out of the totals for final records, the per-service
+        breakdown and duplicate detection, and are listed in a new "Rows
+        with no location" section on the dashboard.
+      * Duplicate table gained a Location column. The duplicate rule itself
+        is unchanged (Student ID + Student Service + Check In Date).
+      * Filename: when the exported rows hold more than one location the
+        file is named Navigate_Checkin_Import_Multiple_Locations_<date>.csv.
+        With one location the name is unchanged.
+      * A file with no Location column exports byte for byte as in v1.0.
   v1.0  2026-12-08
     - Initial release. Campus-neutral version of the LaGuardia Navigate Data
       Import App - Check-ins, built from its v1.4 (LaGuardia Standard
@@ -49,7 +73,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Navigate Data Import App - Check-ins for CUNY v1.0</title>
+<title>Navigate Data Import App - Check-ins for CUNY v1.1</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -135,6 +159,7 @@
   .req-cols .col:last-of-type { border-bottom: 0; }
   .req-cols .col .f { font-family: var(--font-mono); font-size: 12px; }
   .req-cols .col span:last-child { color: var(--muted); }
+  .req-cols .col code { font-family: var(--font-mono); font-size: 12px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); padding: 0 5px; white-space: nowrap; }
   .req-cols .note { font-size: 12px; color: var(--faint); margin: 6px 0 0 0; }
   @media (max-width: 480px) { .req-cols .col { grid-template-columns: minmax(0, 1fr); } }
 
@@ -210,8 +235,8 @@
         <p class="subtitle">Converts a check-in file into a Navigate (EAB) upload-ready CSV, after checking for duplicates.</p>
       </div>
       <div class="meta-box">
-        <b>Version:</b><span>1.0</span>
-        <b>Released:</b><span>December 8, 2026</span>
+        <b>Version:</b><span>1.1</span>
+        <b>Released:</b><span>December 10, 2026</span>
         <b>Developed by:</b><span>Josh Goldblatt using Claude</span>
       </div>
     </div>
@@ -227,12 +252,13 @@
       <h3>Columns the file needs</h3>
       <div class="col"><span class="f">Student ID</span><span>Required. Rows without a Student ID are skipped.</span></div>
       <div class="col"><span class="f">Student Services</span><span>Required. Must match the service names in Navigate exactly.</span></div>
-      <div class="col"><span class="f">Check In Date</span><span>Required. Also used to find duplicates.</span></div>
-      <div class="col"><span class="f">Check In Time</span><span>Required.</span></div>
-      <div class="col"><span class="f">Check Out Date</span><span>Required.</span></div>
-      <div class="col"><span class="f">Check Out Time</span><span>Required.</span></div>
+      <div class="col"><span class="f">Check In Date</span><span>Required. Format <code>MM/DD/YYYY</code>. Also used to find duplicates.</span></div>
+      <div class="col"><span class="f">Check In Time</span><span>Required. Format <code>HH:MM AM/PM</code>.</span></div>
+      <div class="col"><span class="f">Check Out Date</span><span>Required. Format <code>MM/DD/YYYY</code>.</span></div>
+      <div class="col"><span class="f">Check Out Time</span><span>Required. Format <code>HH:MM AM/PM</code>.</span></div>
+      <div class="col"><span class="f">Location</span><span>Optional. Must match the location name in Navigate exactly. If the file has no Location column, you must enter the location in the Location box below.</span></div>
       <div class="col"><span class="f">Student Name</span><span>Optional. Shown in the review tables only; not exported.</span></div>
-      <p class="note">Header names can vary in case, spacing and punctuation. Extra columns are ignored. Times can be 12-hour or 24-hour; the export uses 24-hour time.</p>
+      <p class="note">Header names can vary in case, spacing and punctuation. Extra columns are ignored. Dates can also be M/D/YYYY, YYYY-MM-DD or Excel date cells. Times can also be 24-hour (HH:MM); the export uses 24-hour time.</p>
     </div>
 
     <label class="field">
@@ -249,7 +275,7 @@
     <label class="field">
       <span class="lbl">Location (column C)</span>
       <input type="text" id="officeInput" value="" placeholder="Enter the Navigate location name">
-      <span class="hint">Required. Must match the location name in Navigate exactly. Applied to every row.</span>
+      <span class="hint">Required when the file has no Location column. Must match the location name in Navigate exactly. When the file has a Location column, this box fills only the rows where Location is blank.</span>
     </label>
 
     <div class="actions">
@@ -322,6 +348,7 @@
                 <th>Student Name</th>
                 <th>Student ID</th>
                 <th>Student Service</th>
+                <th>Location</th>
                 <th>Check in</th>
                 <th>Check out</th>
               </tr>
@@ -336,6 +363,33 @@
       </div>
     </details>
 
+    <details class="section hidden" id="noLocSection" open>
+      <summary>
+        <span>
+          <span class="ttl">Rows with no location</span>
+          <span class="badge bad" id="noLocBadge">0</span>
+        </span>
+        <span class="chev"></span>
+      </summary>
+      <div class="body">
+        <div class="body-pad">These rows have a blank Location in the file and the Location box was left empty, so they are not exported. To include them, start over and either fill in the Location box or add the location to the file.</div>
+        <div class="table-wrap" style="border:none;">
+          <table id="noLocTable">
+            <thead>
+              <tr>
+                <th>Student Name</th>
+                <th>Student ID</th>
+                <th>Student Service</th>
+                <th>Check in</th>
+                <th>Check out</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+
     <div class="actions" style="margin-top:24px;">
       <button class="btn" id="exportBtn">Export CSV</button>
       <button class="btn secondary" id="resetBtn">Start over</button>
@@ -345,7 +399,7 @@
   </section>
 
   <footer class="app-foot">
-    Navigate Data Import App - Check-ins for CUNY · v1.0 · December 8, 2026
+    Navigate Data Import App - Check-ins for CUNY · v1.1 · December 10, 2026
   </footer>
 
 </div>
@@ -357,7 +411,7 @@
 const state = {
   rawRows: [],          // {studentName, studentId, studentService, checkInDate, checkInTime, checkOutDate, checkOutTime}
   processedRows: [],    // each row gets: __id, __isDup, __status ('valid'), __removed, __finalService
-  office: "",          // Navigate location name, column C of the export
+  office: "",          // Location box value: column C for rows with no Location in the file
   institutionId: ""
 };
 
@@ -386,15 +440,19 @@ processBtn.addEventListener('click', async () => {
     showUploadError("Enter your campus's Navigate Institution ID (numbers only).");
     return;
   }
-  if (!sanitizeForCSV(state.office).trim()) {
-    showUploadError("Enter the Navigate location name for column C.");
-    return;
-  }
 
   try {
     const rows = await parseFile(file);
     if (!rows.length) {
       showUploadError("No data rows found in the file.");
+      return;
+    }
+    // The Location box is required unless the file supplies a location for
+    // at least one row (optional Location column).
+    const boxHasLocation = !!sanitizeForCSV(state.office).trim();
+    const fileHasLocation = rows.some(r => sanitizeForCSV(r.location).trim());
+    if (!boxHasLocation && !fileHasLocation) {
+      showUploadError("Enter the Navigate location name for column C. The file has no Location column (or it is empty), so the Location box is required.");
       return;
     }
     state.rawRows = rows;
@@ -454,6 +512,7 @@ function parseFile(file) {
             studentName: getCell(r, headerMap.studentName),
             studentId: String(getCell(r, headerMap.studentId)).trim(),
             studentService: String(getCell(r, headerMap.studentService)).trim(),
+            location: String(getCell(r, headerMap.location)).trim(),
             checkInDateRaw: getCell(r, headerMap.checkInDate),
             checkInTimeRaw: getCell(r, headerMap.checkInTime),
             checkOutDateRaw: getCell(r, headerMap.checkOutDate),
@@ -497,7 +556,8 @@ function mapHeaders(headerRow) {
     checkInDate:    findIdx('checkindate', 'checkin', 'indate'),
     checkInTime:    findIdx('checkintime', 'intime'),
     checkOutDate:   findIdx('checkoutdate', 'checkout', 'outdate'),
-    checkOutTime:   findIdx('checkouttime', 'outtime')
+    checkOutTime:   findIdx('checkouttime', 'outtime'),
+    location:       findIdx('location', 'locationname', 'checkinlocation')
   };
 }
 
@@ -595,6 +655,8 @@ function runProcessing() {
       studentName: r.studentName,
       studentId: r.studentId,
       studentService: r.studentService,
+      // Row's own Location when the file has one, otherwise the Location box.
+      location: sanitizeForCSV(r.location).trim() ? r.location : state.office,
       inDate, inTime, outDate, outTime,
       checkInStr: formatDateTime(inDate, inTime),
       checkOutStr: formatDateTime(outDate, outTime),
@@ -610,8 +672,11 @@ function runProcessing() {
   //    The service portion of the key is normalized (lowercased, whitespace
   //    collapsed) so that "Tutoring" and "tutoring " are correctly identified
   //    as the same service.
+  //    Rows with no location (blank in the file and an empty Location box)
+  //    are not exported, so they take no part in duplicate detection.
   const seen = new Map();
   for (const row of processed) {
+    if (!sanitizeForCSV(row.location).trim()) continue;
     const svcKey = normalizeServiceName(row.studentService);
     const key = `${row.studentId}||${svcKey}||${dateKey(row.inDate)}`;
     if (seen.has(key)) {
@@ -625,7 +690,7 @@ function runProcessing() {
   //    uploaded (already trimmed when the file was read).
   state.processedRows = processed;
   for (const r of processed) {
-    r.__status = 'valid';
+    r.__status = sanitizeForCSV(r.location).trim() ? 'valid' : 'nolocation';
     r.__finalService = r.studentService;
   }
   showDashboard();
@@ -651,7 +716,8 @@ function renderDashboard() {
   const rows = state.processedRows;
   const total = rows.length;
   const dupRows = rows.filter(r => r.__isDup);
-  const finalRows = rows.filter(r => !r.__removed);
+  const finalRows = rows.filter(r => !r.__removed && r.__status === 'valid');
+  const noLocRows = rows.filter(r => r.__status === 'nolocation');
 
   document.getElementById('statTotal').textContent = total;
   document.getElementById('statDup').textContent = dupRows.length;
@@ -666,6 +732,22 @@ function renderDashboard() {
   document.getElementById('dupBadge').className = 'badge ' + (dupRows.length ? 'warn' : '');
   updateRemovedInfo('dupRemovedInfo', dupRows);
 
+  // Rows with no location: listed only, never exported
+  document.getElementById('noLocSection').classList.toggle('hidden', !noLocRows.length);
+  document.getElementById('noLocBadge').textContent = noLocRows.length;
+  const nlBody = document.querySelector('#noLocTable tbody');
+  nlBody.innerHTML = '';
+  for (const r of noLocRows) {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${escapeHtml(r.studentName)}</td>
+      <td class="mono">${escapeHtml(r.studentId)}</td>
+      <td>${escapeHtml(r.studentService)}</td>
+      <td class="mono">${escapeHtml(r.checkInStr)}</td>
+      <td class="mono">${escapeHtml(r.checkOutStr)}</td>
+    `;
+    nlBody.appendChild(tr);
+  }
 }
 
 function updateRemovedInfo(elId, rows) {
@@ -680,7 +762,7 @@ function renderBreakdown(rows) {
   // Group by __finalService for valid rows, and studentService for invalid
   const groups = {};
   for (const r of rows) {
-    if (r.__removed) continue;
+    if (r.__removed || r.__status === 'nolocation') continue;
     const key = r.__status === 'invalid' ? r.studentService : r.__finalService;
     if (!groups[key]) {
       groups[key] = { service: key, status: r.__status, records: 0, students: new Set() };
@@ -717,7 +799,7 @@ function renderRowTable(tableId, rows, kind) {
   const tbody = document.querySelector(`#${tableId} tbody`);
   tbody.innerHTML = '';
   if (!rows.length) {
-    const colspan = 6;
+    const colspan = 7;
     tbody.innerHTML = `<tr><td colspan="${colspan}" style="text-align:center; color:var(--faint); padding:20px;">None.</td></tr>`;
     return;
   }
@@ -734,6 +816,7 @@ function renderRowTable(tableId, rows, kind) {
       <td>${escapeHtml(r.studentName)}</td>
       <td class="mono">${escapeHtml(r.studentId)}</td>
       <td>${kind === 'invalid' ? escapeHtml(r.studentService) : serviceDisplay}</td>
+      <td>${escapeHtml(r.location)}</td>
       <td class="mono">${escapeHtml(r.checkInStr)}</td>
       <td class="mono">${escapeHtml(r.checkOutStr)}</td>
     `;
@@ -804,15 +887,13 @@ function exportCSV() {
     return;
   }
 
-  const office = sanitizeForCSV(state.office);
-
   const lines = [];
   lines.push("GradesFirst Import Version=7,Institution ID=" + state.institutionId);
   for (const r of finalRows) {
     const fields = [
       "visit",
       "add",
-      office,
+      sanitizeForCSV(r.location),
       sanitizeForCSV(String(r.studentId)),
       sanitizeForCSV(r.__finalService),
       "group_id",
@@ -830,7 +911,11 @@ function exportCSV() {
   const url = URL.createObjectURL(blob);
   const today = new Date();
   const ymd = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
-  const officeForFile = state.office.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Import';
+  // One location in the export: use it in the filename. More than one: "Multiple_Locations".
+  const exportLocations = [...new Set(finalRows.map(r => sanitizeForCSV(r.location)))];
+  const officeForFile = exportLocations.length > 1
+    ? 'Multiple_Locations'
+    : (finalRows[0].location.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'Import');
   const filename = `Navigate_Checkin_Import_${officeForFile}_${ymd}.csv`;
 
   const a = document.createElement('a');
